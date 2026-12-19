@@ -1,4 +1,5 @@
-/* new-year.js — общий новогодний модуль для статических сайтов (MultiTool).
+/* new-year.js — общий новогодний модуль v2 (MultiTool).
+   Стиль QKC: строгий монохром, тонкая линия, типографика.
    Подключение: <script src="new-year.js" defer data-newyear="1"></script>
    Отключение: ?newyear=0 | ?newyear=off | localStorage['ny-off'] = '1'
    Автономно: без внешних зависимостей, CDN, картинок и шрифтов. */
@@ -6,10 +7,9 @@
   'use strict';
 
   try {
-    /* ── 0. Не работаем во фреймах ─────────────────────────────────── */
     if (window.top !== window.self) return;
 
-    /* ── 1. Флаги отключения ───────────────────────────────────────── */
+    /* ── 0. Флаги отключения ─────────────────────────────────────── */
     function getParam(name) {
       var q = window.location && window.location.search;
       if (!q) return null;
@@ -38,12 +38,12 @@
       if (window.localStorage && window.localStorage.getItem('ny-off') === '1') return;
     } catch (e) {}
 
-    /* Защита от повторного подключения скрипта */
-    if (document.querySelector('.ny-snow, .ny-garland, .ny-tree, .ny-badge')) return;
+    if (document.querySelector('.ny-snow, .ny-garland, .ny-frost, .ny-plate')) return;
 
     var NS = 'http://www.w3.org/2000/svg';
+    var SPRITE = 128;
 
-    /* ── 2. Reduced motion ─────────────────────────────────────────── */
+    /* ── 1. Reduced motion ───────────────────────────────────────── */
     var reduced = false;
     var mqReduce = null;
     try {
@@ -53,7 +53,7 @@
       }
     } catch (e) { reduced = false; }
 
-    /* ── Утилиты DOM/SVG ───────────────────────────────────────────── */
+    /* ── Утилиты ─────────────────────────────────────────────────── */
     function svgEl(tag, attrs) {
       var el = document.createElementNS(NS, tag);
       if (attrs) {
@@ -63,8 +63,25 @@
       }
       return el;
     }
+    function fmt(n) { return (Math.round(n * 10) / 10).toString(); }
+    function hashStr(s) {
+      var h = 0x811c9dc5;
+      for (var i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+      }
+      return h >>> 0;
+    }
+    function mulberry32(a) {
+      return function () {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        var t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
 
-    /* ── 3. Подключение CSS относительно currentScript ─────────────── */
+    /* ── 2. Подключение CSS относительно currentScript ───────────── */
     function cssHref() {
       var src = '';
       try {
@@ -89,7 +106,6 @@
       var base = slash >= 0 ? src.slice(0, slash + 1) : '';
       return base + 'new-year.css' + query;
     }
-
     function loadCss() {
       if (document.getElementById('ny-style')) return;
       var link = document.createElement('link');
@@ -99,7 +115,7 @@
       (document.head || document.documentElement).appendChild(link);
     }
 
-    /* ── Определение темы по яркости фона ──────────────────────────── */
+    /* ── 3. Определение темы по яркости фона ─────────────────────── */
     function parseRgb(str) {
       if (!str) return null;
       var m = /rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+%?))?\s*\)/.exec(str);
@@ -111,7 +127,6 @@
       if (isNaN(a)) a = 1;
       return [parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]), a];
     }
-
     function isLightTheme() {
       var nodes = [document.body, document.documentElement];
       for (var i = 0; i < nodes.length; i++) {
@@ -127,107 +142,315 @@
       return false;
     }
 
-    /* ── Ссылки на созданные элементы ──────────────────────────────── */
-    var snowCanvas = null;
+    var light = false;
     var snowApi = null;
     var garlandEl = null;
-    var treeEl = null;
+    var garlandLayout = null;
+    var frostEl = null;
+    var plateEl = null;
 
-    /* ── 4. Снегопад ───────────────────────────────────────────────── */
-    function initSnow() {
-      if (reduced) return;
-      if (!document.body) return;
+    /* ── 4. Спрайты кристаллических снежинок ─────────────────────── */
+    function spriteRnd(seed) {
+      var s = seed | 0;
+      return function () {
+        s = (s * 1664525 + 1013904223) | 0;
+        return (s >>> 0) / 4294967296;
+      };
+    }
+    function sLine(g, x1, y1, x2, y2) {
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    }
+    function sHex(cx, cy, r) {
+      var pts = [];
+      for (var i = 0; i < 6; i++) {
+        var a = i * Math.PI / 3;
+        pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+      }
+      return pts;
+    }
+    function sPoly(g, pts, close) {
+      g.beginPath();
+      g.moveTo(pts[0][0], pts[0][1]);
+      for (var i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+      if (close) g.closePath();
+      g.stroke();
+    }
+
+    function drawCrystalSprite(g, kind, S) {
+      var c = S / 2;
+      var R = S * 0.41;
+      var i, j, s, a, ux, uy, t, bx, by, bl, a2, vx, vy, rr, mx, my;
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      g.lineWidth = S * 0.0115;
+
+      if (kind === 0) {
+        /* 6-лучевой дендрит с боковыми веточками */
+        var ts = [0.34, 0.54, 0.74];
+        for (i = 0; i < 6; i++) {
+          a = i * Math.PI / 3; ux = Math.cos(a); uy = Math.sin(a);
+          sLine(g, c, c, c + ux * R, c + uy * R);
+          for (j = 0; j < 3; j++) {
+            t = ts[j];
+            bx = c + ux * R * t; by = c + uy * R * t;
+            bl = R * (0.30 - j * 0.05);
+            for (s = -1; s <= 1; s += 2) {
+              a2 = a + s * Math.PI / 3;
+              sLine(g, bx, by, bx + Math.cos(a2) * bl, by + Math.sin(a2) * bl);
+              mx = bx + Math.cos(a2) * bl * 0.55;
+              my = by + Math.sin(a2) * bl * 0.55;
+              sLine(g, mx, my, mx + Math.cos(a2 - s * Math.PI / 4) * bl * 0.3, my + Math.sin(a2 - s * Math.PI / 4) * bl * 0.3);
+            }
+          }
+        }
+        sPoly(g, sHex(c, c, R * 0.16), true);
+      } else if (kind === 1) {
+        /* гексагональная пластинка со спицами */
+        sPoly(g, sHex(c, c, R), true);
+        sPoly(g, sHex(c, c, R * 0.56), true);
+        sPoly(g, sHex(c, c, R * 0.2), true);
+        for (i = 0; i < 6; i++) {
+          a = i * Math.PI / 3;
+          sLine(g, c, c, c + Math.cos(a) * R, c + Math.sin(a) * R);
+          vx = c + Math.cos(a) * R; vy = c + Math.sin(a) * R;
+          sLine(g, vx, vy, vx + Math.cos(a + 0.9) * R * 0.12, vy + Math.sin(a + 0.9) * R * 0.12);
+          sLine(g, vx, vy, vx + Math.cos(a - 0.9) * R * 0.12, vy + Math.sin(a - 0.9) * R * 0.12);
+          var nx = c + Math.cos(a + Math.PI / 6) * R * 0.78;
+          var ny = c + Math.sin(a + Math.PI / 6) * R * 0.78;
+          g.beginPath(); g.arc(nx, ny, R * 0.035, 0, 6.2832); g.stroke();
+        }
+      } else if (kind === 2) {
+        /* звёздчатый кристалл: лучи с V-ответвлениями */
+        for (i = 0; i < 6; i++) {
+          a = i * Math.PI / 3; ux = Math.cos(a); uy = Math.sin(a);
+          sLine(g, c, c, c + ux * R, c + uy * R);
+          t = 0.62; bx = c + ux * R * t; by = c + uy * R * t; bl = R * 0.34;
+          for (s = -1; s <= 1; s += 2) {
+            a2 = a + s * 0.62;
+            sLine(g, bx, by, bx + Math.cos(a2) * bl, by + Math.sin(a2) * bl);
+          }
+          var a3 = a + Math.PI / 6;
+          sLine(g, c + Math.cos(a3) * R * 0.28, c + Math.sin(a3) * R * 0.28,
+                c + Math.cos(a3) * R * 0.52, c + Math.sin(a3) * R * 0.52);
+        }
+        sPoly(g, sHex(c, c, R * 0.3), true);
+        sPoly(g, sHex(c, c, R * 0.1), true);
+      } else if (kind === 3) {
+        /* «папоротник»: частые короткие веточки */
+        for (i = 0; i < 6; i++) {
+          a = i * Math.PI / 3; ux = Math.cos(a); uy = Math.sin(a);
+          sLine(g, c, c, c + ux * R, c + uy * R);
+          for (j = 1; j <= 7; j++) {
+            t = j / 8.2;
+            bx = c + ux * R * t; by = c + uy * R * t;
+            bl = R * 0.27 * (1 - t * 0.72);
+            for (s = -1; s <= 1; s += 2) {
+              a2 = a + s * Math.PI / 3.4;
+              sLine(g, bx, by, bx + Math.cos(a2) * bl, by + Math.sin(a2) * bl);
+            }
+          }
+        }
+      } else {
+        /* гранёная звезда: 12 лучей разной длины */
+        for (i = 0; i < 12; i++) {
+          a = i * Math.PI / 6;
+          rr = (i % 2) ? R * 0.58 : R;
+          sLine(g, c + Math.cos(a) * R * 0.12, c + Math.sin(a) * R * 0.12,
+                c + Math.cos(a) * rr, c + Math.sin(a) * rr);
+          if (!(i % 2)) {
+            t = 0.66;
+            bx = c + Math.cos(a) * rr * t; by = c + Math.sin(a) * rr * t;
+            bl = R * 0.22;
+            for (s = -1; s <= 1; s += 2) {
+              a2 = a + s * 0.55;
+              sLine(g, bx, by, bx + Math.cos(a2) * bl, by + Math.sin(a2) * bl);
+            }
+          }
+        }
+        sPoly(g, sHex(c, c, R * 0.34), true);
+      }
+    }
+
+    function makeSprites(isLight) {
+      var ink = isLight ? 'rgb(36,52,90)' : 'rgb(232,243,255)';
+      var arr = [];
+      for (var k = 0; k < 5; k++) {
+        var cv = document.createElement('canvas');
+        cv.width = SPRITE;
+        cv.height = SPRITE;
+        var g = null;
+        try { g = cv.getContext('2d'); } catch (e) { g = null; }
+        if (!g) continue;
+        g.strokeStyle = ink;
+        drawCrystalSprite(g, k, SPRITE);
+        arr.push(cv);
+      }
+      return arr;
+    }
+
+    /* ── 5. Снегопад ─────────────────────────────────────────────── */
+    var SNOW_LAYERS = [
+      { sizeMin: 9, sizeMax: 15, vyMin: 11, vyMax: 20, aMin: 0.20, aMax: 0.29, rotMax: 0.25, ampMin: 5, ampMax: 12, fMin: 0.25, fMax: 0.5, spr: [1, 4] },
+      { sizeMin: 17, sizeMax: 27, vyMin: 23, vyMax: 38, aMin: 0.32, aMax: 0.42, rotMax: 0.9, ampMin: 9, ampMax: 22, fMin: 0.3, fMax: 0.7, spr: [0, 2, 4] },
+      { sizeMin: 34, sizeMax: 56, vyMin: 40, vyMax: 62, aMin: 0.46, aMax: 0.58, rotMax: 1.8, ampMin: 14, ampMax: 34, fMin: 0.22, fMax: 0.6, spr: [0, 2, 3] }
+    ];
+
+    function initSnow(isLight) {
+      if (!document.body) return null;
       var canvas = document.createElement('canvas');
       canvas.className = 'ny-snow';
       canvas.setAttribute('aria-hidden', 'true');
       document.body.appendChild(canvas);
-      snowCanvas = canvas;
       var ctx = null;
       try { ctx = canvas.getContext ? canvas.getContext('2d') : null; } catch (e) { ctx = null; }
-      if (!ctx) return;
+      if (!ctx) return null;
 
       var W = 0, H = 0, dpr = 1;
       var flakes = [];
-      var raf = 0;
-      var running = false;
-      var lastTs = 0;
-      var elapsed = 0;
-      var colorDark = [232, 243, 255];
-      var colorLight = [36, 92, 186];
-      var light = false;
+      var sprites = makeSprites(!!isLight);
+      var inkLight = !!isLight;
+      var inkColor = inkLight ? 'rgb(36,52,90)' : 'rgb(232,243,255)';
+      var running = false, raf = 0, lastTs = 0, t = 0;
+      var sampleT = 0, sampleFrames = 0, lowFx = false;
 
       function rnd(a, b) { return a + Math.random() * (b - a); }
-      function countForWidth(w) {
-        var n = Math.round(w / 12);
-        if (n < 70) n = 70;
-        if (n > 110) n = 110;
-        return n;
-      }
-      function newFlake(initial) {
-        var depth = Math.random();
+
+      function newCrystal(layer) {
+        var cfg = SNOW_LAYERS[layer];
         return {
-          x: rnd(-10, W + 10),
-          y: initial ? rnd(-H, H) : rnd(-30, -4),
-          r: 0.8 + depth * 2.0,
-          vy: 14 + depth * 44 + rnd(0, 10),
-          amp: 8 + rnd(0, 26),
-          freq: rnd(0.35, 0.95),
-          phase: rnd(0, Math.PI * 2),
-          alpha: 0.35 + depth * 0.5 + rnd(0, 0.12)
+          dot: false,
+          spr: cfg.spr[(Math.random() * cfg.spr.length) | 0],
+          size: rnd(cfg.sizeMin, cfg.sizeMax),
+          x: rnd(-30, W + 30),
+          y: rnd(-H, H),
+          vy: rnd(cfg.vyMin, cfg.vyMax),
+          vx: rnd(-3, 3),
+          rot: rnd(0, 6.2832),
+          vr: rnd(-cfg.rotMax, cfg.rotMax) * 0.017453,
+          amp: rnd(cfg.ampMin, cfg.ampMax),
+          freq: rnd(cfg.fMin, cfg.fMax),
+          phase: rnd(0, 6.2832),
+          alpha: rnd(cfg.aMin, cfg.aMax)
         };
       }
-      function makeFlakes() {
-        var n = countForWidth(W);
+      function newDot() {
+        return {
+          dot: true,
+          r: rnd(0.7, 1.6),
+          x: rnd(-20, W + 20),
+          y: rnd(-H, H),
+          vy: rnd(7, 16),
+          vx: rnd(-2, 2),
+          amp: rnd(2, 8),
+          freq: rnd(0.2, 0.5),
+          phase: rnd(0, 6.2832),
+          alpha: rnd(0.20, 0.30)
+        };
+      }
+      function buildFlakes() {
+        var area = Math.max(1, W * H);
+        var cN = Math.round(area / 40000);
+        if (cN < 12) cN = 12;
+        if (cN > 48) cN = 48;
+        var dN = Math.round(area / 40000);
+        if (dN < 14) dN = 14;
+        if (dN > 40) dN = 40;
+        var nFar = Math.round(cN * 0.34);
+        var nNear = Math.max(3, Math.round(cN * 0.26));
+        var nMid = cN - nFar - nNear;
+        if (nMid < 2) nMid = 2;
+        if (lowFx) { nFar = 0; dN = 0; nMid = Math.max(2, Math.ceil(nMid / 2)); }
         flakes = [];
-        for (var i = 0; i < n; i++) flakes.push(newFlake(true));
+        var i;
+        for (i = 0; i < dN; i++) flakes.push(newDot());
+        for (i = 0; i < nFar; i++) flakes.push(newCrystal(0));
+        for (i = 0; i < nMid; i++) flakes.push(newCrystal(1));
+        for (i = 0; i < nNear; i++) flakes.push(newCrystal(2));
       }
       function resize() {
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        dpr = window.devicePixelRatio || 1;
+        if (dpr > 2) dpr = 2;
         if (dpr < 1) dpr = 1;
-        W = window.innerWidth || document.documentElement.clientWidth || 800;
-        H = window.innerHeight || document.documentElement.clientHeight || 600;
+        W = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 800;
+        H = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 600;
         canvas.width = Math.max(1, Math.round(W * dpr));
         canvas.height = Math.max(1, Math.round(H * dpr));
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        makeFlakes();
+        buildFlakes();
       }
-      function draw(t) {
+      function draw() {
         ctx.clearRect(0, 0, W, H);
-        var col = light ? colorLight : colorDark;
-        var r0 = col[0], g0 = col[1], b0 = col[2];
+        var sn = sprites.length;
+        if (!sn) return;
+        var mul = inkLight ? 0.55 : 1;
         for (var i = 0; i < flakes.length; i++) {
           var f = flakes[i];
+          var a = f.alpha * mul;
+          if (a <= 0.005) continue;
           var px = f.x + Math.sin(t * f.freq + f.phase) * f.amp;
-          ctx.beginPath();
-          ctx.fillStyle = 'rgba(' + r0 + ',' + g0 + ',' + b0 + ',' + f.alpha.toFixed(3) + ')';
-          ctx.arc(px, f.y, f.r, 0, 6.2832, false);
-          ctx.fill();
+          ctx.globalAlpha = a;
+          if (f.dot) {
+            ctx.fillStyle = inkColor;
+            ctx.beginPath();
+            ctx.arc(px, f.y, f.r, 0, 6.2832);
+            ctx.fill();
+          } else {
+            var sp = sprites[f.spr % sn];
+            if (!sp) continue;
+            ctx.save();
+            ctx.translate(px, f.y);
+            ctx.rotate(f.rot);
+            ctx.drawImage(sp, -f.size / 2, -f.size / 2, f.size, f.size);
+            ctx.restore();
+          }
         }
+        ctx.globalAlpha = 1;
       }
       function step(ts) {
         if (!running) return;
         if (!lastTs) lastTs = ts;
-        var dt = (ts - lastTs) / 1000;
+        var dtRaw = (ts - lastTs) / 1000;
         lastTs = ts;
+        var dt = dtRaw;
         if (dt < 0) dt = 0;
         if (dt > 0.05) dt = 0.05;
-        elapsed += dt;
+        t += dt;
+
+        var ms = dtRaw * 1000;
+        if (ms > 0 && ms < 500) {
+          sampleT += ms;
+          sampleFrames++;
+          if (sampleT >= 2000) {
+            if (sampleT / sampleFrames > 33 && !lowFx) {
+              lowFx = true;
+              buildFlakes();
+            }
+            sampleT = 0;
+            sampleFrames = 0;
+          }
+        }
+
         for (var i = 0; i < flakes.length; i++) {
           var f = flakes[i];
           f.y += f.vy * dt;
-          if (f.y > H + 8) {
-            f.y = -8;
-            f.x = rnd(-10, W + 10);
+          f.x += f.vx * dt;
+          if (!f.dot) f.rot += f.vr * dt;
+          if (f.y > H + 60) {
+            f.y = -60;
+            f.x = rnd(-20, W + 20);
           }
+          if (f.x < -70) f.x = W + 60;
+          else if (f.x > W + 70) f.x = -60;
         }
-        draw(elapsed);
+        draw();
         raf = window.requestAnimationFrame(step);
       }
       function start() {
-        if (running) return;
-        if (document.hidden) return;
+        if (running || reduced || document.hidden) return;
         running = true;
         lastTs = 0;
+        sampleT = 0;
+        sampleFrames = 0;
         raf = window.requestAnimationFrame(step);
       }
       function stop() {
@@ -237,18 +460,22 @@
           raf = 0;
         }
       }
-      function refreshTheme() {
-        try { light = isLightTheme(); } catch (e) {}
+      function setTheme(isLightNew) {
+        if (!!isLightNew === inkLight) return;
+        inkLight = !!isLightNew;
+        inkColor = inkLight ? 'rgb(36,52,90)' : 'rgb(232,243,255)';
+        sprites = makeSprites(inkLight);
+        if (!running) draw();
+      }
+      function setReduced(v) {
+        if (v) { stop(); draw(); } else start();
       }
 
       resize();
-      refreshTheme();
-      draw(0);
-
-      if (!document.hidden) start();
+      if (reduced) draw(); else start();
 
       document.addEventListener('visibilitychange', function () {
-        if (document.hidden) stop(); else start();
+        try { if (document.hidden) stop(); else start(); } catch (e) {}
       });
 
       var rzTimer = 0;
@@ -258,190 +485,350 @@
           rzTimer = 0;
           try {
             resize();
-            refreshTheme();
-            draw(elapsed);
+            if (!running) draw();
           } catch (e) {}
-        }, 140);
+        }, 160);
       });
 
-      try {
-        if (window.MutationObserver) {
-          var mo = new window.MutationObserver(function () { refreshTheme(); });
-          var opts = { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] };
-          if (document.documentElement) mo.observe(document.documentElement, opts);
-          if (document.body) mo.observe(document.body, opts);
-        }
-      } catch (e) {}
-
-      snowApi = { stop: stop, start: start };
+      return { setTheme: setTheme, setReduced: setReduced };
     }
 
-    /* ── 5. Гирлянда ───────────────────────────────────────────────── */
-    var GARLAND_COLORS = 6;
-    var garlandCtx = null;
-
-    function buildGarland() {
-      var wrap = document.createElement('div');
-      wrap.className = 'ny-garland' + (reduced ? ' ny-static' : '');
-      wrap.setAttribute('aria-hidden', 'true');
-
-      var svg = svgEl('svg', { focusable: 'false', viewBox: '0 0 760 44' });
-      var wire = svgEl('path', { 'class': 'ny-wire', fill: 'none', d: 'M 6 4 Q 380 50 754 4' });
-      svg.appendChild(wire);
-
-      var g = svgEl('g', {});
+    /* ── 6. Морозная филигрань ───────────────────────────────────── */
+    function buildFrostArt(svg, seed) {
+      var rnd = mulberry32(seed);
+      var g = svgEl('g', { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
       svg.appendChild(g);
+      var sparkCount = 0;
 
-      var bulbs = [];
-      var COUNT = 8;
-      for (var i = 0; i < COUNT; i++) {
-        var c = svgEl('circle', {
-          'class': 'ny-bulb ny-c' + ((i % GARLAND_COLORS) + 1) + ' ny-d' + (i + 1),
-          cx: '0', cy: '0', r: '5.4'
-        });
-        bulbs.push(c);
-        g.appendChild(c);
+      function addPath(d, w, spark) {
+        var p = svgEl('path', { d: d, 'stroke-width': w.toFixed(2) });
+        if (spark) {
+          p.setAttribute('class', 'ny-spark');
+          p.setAttribute('style', 'animation-delay:-' + (0.2 + rnd() * 4.2).toFixed(2) + 's;animation-duration:' + (3.4 + rnd() * 1.4).toFixed(2) + 's');
+        }
+        g.appendChild(p);
       }
 
-      function pointAt(t, W) {
-        var mt = 1 - t;
-        return [
-          mt * mt * 6 + 2 * mt * t * (W / 2) + t * t * (W - 6),
-          mt * mt * 4 + 2 * mt * t * 50 + t * t * 4
-        ];
+      function starPath(x, y, r, rot) {
+        var d = '';
+        for (var i = 0; i < 6; i++) {
+          var a = rot + i * Math.PI / 3;
+          var ex = x + Math.cos(a) * r, ey = y + Math.sin(a) * r;
+          d += 'M' + fmt(x) + ' ' + fmt(y) + 'L' + fmt(ex) + ' ' + fmt(ey);
+          var bx = x + Math.cos(a) * r * 0.55, by = y + Math.sin(a) * r * 0.55;
+          for (var s = -1; s <= 1; s += 2) {
+            var a2 = a + s * Math.PI / 3;
+            d += 'M' + fmt(bx) + ' ' + fmt(by) + 'L' + fmt(bx + Math.cos(a2) * r * 0.3) + ' ' + fmt(by + Math.sin(a2) * r * 0.3);
+          }
+        }
+        return d;
+      }
+
+      function hookPath(x, y, a, r) {
+        var d = 'M' + fmt(x) + ' ' + fmt(y);
+        var px = x, py = y, ang = a, rr = r;
+        for (var i = 0; i < 4; i++) {
+          var cx = px + Math.cos(ang) * rr * 1.35;
+          var cy = py + Math.sin(ang) * rr * 1.35;
+          var nx = cx + Math.cos(ang + 0.85) * rr * 1.1;
+          var ny = cy + Math.sin(ang + 0.85) * rr * 1.1;
+          d += 'Q' + fmt(cx) + ' ' + fmt(cy) + ' ' + fmt(nx) + ' ' + fmt(ny);
+          px = nx; py = ny; ang += 0.95; rr *= 0.72;
+        }
+        return d;
+      }
+
+      function branch(x, y, a, len, depth, w) {
+        var bend = (rnd() - 0.5) * 0.5;
+        var ex = x + Math.cos(a) * len;
+        var ey = y + Math.sin(a) * len;
+        var cxp = (x + ex) / 2 - Math.sin(a) * len * bend * 0.45;
+        var cyp = (y + ey) / 2 + Math.cos(a) * len * bend * 0.45;
+        addPath('M' + fmt(x) + ' ' + fmt(y) + 'Q' + fmt(cxp) + ' ' + fmt(cyp) + ' ' + fmt(ex) + ' ' + fmt(ey), w, false);
+
+        if (depth <= 0) {
+          var roll = rnd();
+          if (roll < 0.55) {
+            var spark = sparkCount < 9 && rnd() < 0.4;
+            if (spark) sparkCount++;
+            addPath(starPath(ex, ey, 2.2 + rnd() * 3.0, rnd() * 1.05), Math.max(0.5, w * 0.8), spark);
+          } else if (roll < 0.8) {
+            addPath(hookPath(ex, ey, a, 2.6 + rnd() * 3.2), Math.max(0.5, w * 0.85), false);
+          }
+          return;
+        }
+
+        var kids = rnd() < 0.72 ? 2 : 1;
+        for (var i = 0; i < kids; i++) {
+          var tt = 0.38 + (i + rnd() * 0.55) * (0.52 / kids);
+          if (tt > 0.95) tt = 0.95;
+          var mt = 1 - tt;
+          var bx = mt * mt * x + 2 * mt * tt * cxp + tt * tt * ex;
+          var by = mt * mt * y + 2 * mt * tt * cyp + tt * tt * ey;
+          var side = rnd() < 0.5 ? -1 : 1;
+          var ang2 = a + side * (0.72 + rnd() * 0.5);
+          var len2 = len * (0.48 + rnd() * 0.2) * (1 - tt * 0.4);
+          branch(bx, by, ang2, len2, depth - 1, Math.max(0.55, w * 0.8));
+        }
+        if (rnd() < 0.35) {
+          var t2 = 0.55 + rnd() * 0.3;
+          var mt2 = 1 - t2;
+          var px2 = mt2 * mt2 * x + 2 * mt2 * t2 * cxp + t2 * t2 * ex;
+          var py2 = mt2 * mt2 * y + 2 * mt2 * t2 * cyp + t2 * t2 * ey;
+          branch(px2, py2, a + (rnd() - 0.5) * 0.5, len * 0.3, depth - 2, Math.max(0.55, w * 0.72));
+        }
+      }
+
+      branch(0, 0, 0.62 + rnd() * 0.2, 205 + rnd() * 40, 4, 1.0);
+      branch(0, 0, 0.03 + rnd() * 0.1, 250 + rnd() * 35, 3, 0.95);
+      branch(0, 0, Math.PI / 2 - (0.03 + rnd() * 0.1), 250 + rnd() * 35, 3, 0.95);
+      branch(0, 34 + rnd() * 36, 0.32 + rnd() * 0.22, 110 + rnd() * 40, 3, 0.8);
+      branch(34 + rnd() * 36, 0, 1.0 + rnd() * 0.2, 110 + rnd() * 40, 3, 0.8);
+      for (var k = 0; k < 3; k++) {
+        branch(110 + k * 48 + rnd() * 22, 0, 0.28 + rnd() * 0.3, 34 + rnd() * 34, 1, 0.7);
+        branch(0, 110 + k * 48 + rnd() * 22, Math.PI / 2 - (0.28 + rnd() * 0.3), 34 + rnd() * 34, 1, 0.7);
+      }
+    }
+
+    function buildFrost(isLight) {
+      var host = 'ny';
+      try { host = String(window.location.hostname || '') + String(window.location.pathname || ''); } catch (e) {}
+      var baseSeed = hashStr(host + '|ny2');
+
+      var wrap = document.createElement('div');
+      wrap.className = 'ny-frost' + (isLight ? ' ny-light' : '') + (reduced ? ' ny-static' : '');
+      wrap.setAttribute('aria-hidden', 'true');
+
+      var variants = ['bl', 'br', 'tl'];
+      for (var v = 0; v < variants.length; v++) {
+        var svg = svgEl('svg', {
+          'class': 'ny-frost-art ny-frost-art--' + variants[v],
+          focusable: 'false',
+          viewBox: '0 0 300 300',
+          'aria-hidden': 'true'
+        });
+        buildFrostArt(svg, (baseSeed ^ Math.imul(v + 1, 0x9e3779b1)) >>> 0);
+        wrap.appendChild(svg);
+      }
+      return wrap;
+    }
+
+    /* ── 7. Гирлянда-нить ────────────────────────────────────────── */
+    function buildGarland(isLight) {
+      var wrap = document.createElement('div');
+      wrap.className = 'ny-garland' + (isLight ? ' ny-light' : '') + (reduced ? ' ny-static' : '');
+      wrap.setAttribute('aria-hidden', 'true');
+      var svg = svgEl('svg', { focusable: 'false' });
+      wrap.appendChild(svg);
+
+      var KINDS = ['flake', 'star8', 'diamond', 'ring', 'flake', 'star8', 'diamond', 'ring'];
+      var SWAY_DUR = [5.4, 6.1, 5.7, 6.5, 5.2, 6.3, 5.9, 6.7];
+
+      function flakeD() {
+        var R = 9.4, d = '';
+        for (var i = 0; i < 6; i++) {
+          var a = i * Math.PI / 3, ux = Math.cos(a), uy = Math.sin(a);
+          d += 'M0 0L' + fmt(ux * R) + ' ' + fmt(uy * R);
+          for (var j = 0; j < 3; j++) {
+            var tt = j === 0 ? 0.36 : (j === 1 ? 0.56 : 0.78);
+            var bx = ux * R * tt, by = uy * R * tt;
+            var bl = R * (0.26 - j * 0.045);
+            for (var s = -1; s <= 1; s += 2) {
+              var a2 = a + s * Math.PI / 3;
+              d += 'M' + fmt(bx) + ' ' + fmt(by) + 'L' + fmt(bx + Math.cos(a2) * bl) + ' ' + fmt(by + Math.sin(a2) * bl);
+            }
+          }
+        }
+        return d;
+      }
+      function star8Pts() {
+        var pts = [];
+        for (var i = 0; i < 16; i++) {
+          var a = -Math.PI / 2 + i * Math.PI / 8;
+          var r = (i % 2) ? 4.2 : 10.4;
+          pts.push(fmt(Math.cos(a) * r) + ',' + fmt(Math.sin(a) * r));
+        }
+        return pts.join(' ');
+      }
+      function buildOrnament(kind, idx) {
+        var art = svgEl('g', { 'class': 'ny-orn', fill: 'none', stroke: 'currentColor', 'stroke-width': '1', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+        if (kind === 'star8') {
+          art.setAttribute('class', 'ny-orn ny-flick');
+          art.setAttribute('style', 'animation-delay:-' + (1.1 + idx * 0.7).toFixed(2) + 's;animation-duration:' + (4.4 + idx * 0.35).toFixed(2) + 's');
+        }
+        if (kind === 'flake') {
+          art.appendChild(svgEl('path', { d: flakeD() }));
+          art.appendChild(svgEl('circle', { cx: '0', cy: '0', r: '1.4' }));
+        } else if (kind === 'star8') {
+          art.appendChild(svgEl('polygon', { points: star8Pts() }));
+          art.appendChild(svgEl('circle', { cx: '0', cy: '0', r: '1.0' }));
+        } else if (kind === 'diamond') {
+          art.appendChild(svgEl('path', { d: 'M0 -9L6.2 0L0 9L-6.2 0ZM0 -4.5L3.1 0L0 4.5L-3.1 0ZM0 -9V9' }));
+        } else {
+          art.appendChild(svgEl('circle', { cx: '0', cy: '0', r: '6.4' }));
+          art.appendChild(svgEl('circle', { cx: '0', cy: '0', r: '2.2' }));
+          art.appendChild(svgEl('path', { d: 'M-9.2 0H-6.4M6.4 0H9.2M0 -9.2V-6.4M0 6.4V9.2' }));
+        }
+        return art;
       }
 
       function layout() {
         var W = wrap.clientWidth || 760;
-        if (W < 40) W = 760;
-        svg.setAttribute('viewBox', '0 0 ' + W + ' 44');
-        wire.setAttribute('d', 'M 6 4 Q ' + (W / 2) + ' 50 ' + (W - 6) + ' 4');
-        for (var i = 0; i < bulbs.length; i++) {
-          var p = pointAt((i + 0.5) / bulbs.length, W);
-          bulbs[i].setAttribute('cx', p[0].toFixed(2));
-          bulbs[i].setAttribute('cy', (p[1] + 2.5).toFixed(2));
+        if (W < 60) W = 760;
+        while (svg.firstChild) svg.removeChild(svg.firstChild);
+        svg.setAttribute('viewBox', '0 0 ' + W + ' 60');
+        svg.appendChild(svgEl('path', {
+          'class': 'ny-wire',
+          fill: 'none',
+          stroke: 'currentColor',
+          'stroke-width': '1',
+          'stroke-linecap': 'round',
+          d: 'M 5 6 Q ' + fmt(W / 2) + ' 56 ' + fmt(W - 5) + ' 6'
+        }));
+        var N = KINDS.length;
+        for (var i = 0; i < N; i++) {
+          var tt = (i + 0.5) / N;
+          var mt = 1 - tt;
+          var px = mt * mt * 5 + 2 * mt * tt * (W / 2) + tt * tt * (W - 5);
+          var py = mt * mt * 6 + 2 * mt * tt * 56 + tt * tt * 6;
+          var hang = svgEl('g', { transform: 'translate(' + fmt(px) + ' ' + fmt(py) + ')' });
+          var sway = svgEl('g', { 'class': 'ny-sway' });
+          sway.setAttribute('style', 'animation-duration:' + SWAY_DUR[i] + 's;animation-delay:-' + (0.35 + i * 0.62).toFixed(2) + 's');
+          var tail = 6 + (i % 3) * 2.5;
+          sway.appendChild(svgEl('line', {
+            'class': 'ny-thread',
+            x1: '0', y1: '0', x2: '0', y2: fmt(tail),
+            stroke: 'currentColor', 'stroke-width': '0.9', 'stroke-linecap': 'round'
+          }));
+          var art = buildOrnament(KINDS[i], i);
+          art.setAttribute('transform', 'translate(0 ' + fmt(tail + 11) + ')');
+          sway.appendChild(art);
+          hang.appendChild(sway);
+          svg.appendChild(hang);
         }
       }
 
-      wrap.appendChild(svg);
-      garlandCtx = { layout: layout };
-      return wrap;
+      return { el: wrap, layout: layout };
     }
 
-    /* ── 6. Ёлка ───────────────────────────────────────────────────── */
-    function buildTree() {
-      var wrap = document.createElement('div');
-      wrap.className = 'ny-tree' + (reduced ? ' ny-static' : '');
-      wrap.setAttribute('aria-hidden', 'true');
+    /* ── 8. Типографская плашка ──────────────────────────────────── */
+    function buildPlate(isLight) {
+      var el = document.createElement('div');
+      el.className = 'ny-plate' + (isLight ? ' ny-light' : '');
+      el.setAttribute('aria-hidden', 'true');
 
-      var svg = svgEl('svg', { focusable: 'false', viewBox: '0 0 64 86' });
-
-      /* три яруса */
-      svg.appendChild(svgEl('polygon', { points: '32,14 13,37 51,37', fill: '#28b463', stroke: 'rgba(0,0,0,0.10)', 'stroke-width': '0.6' }));
-      svg.appendChild(svgEl('polygon', { points: '32,29 8,57 56,57', fill: '#1f9d55', stroke: 'rgba(0,0,0,0.10)', 'stroke-width': '0.6' }));
-      svg.appendChild(svgEl('polygon', { points: '32,45 4,77 60,77', fill: '#28b463', stroke: 'rgba(0,0,0,0.10)', 'stroke-width': '0.6' }));
-
-      /* ствол */
-      svg.appendChild(svgEl('rect', { x: '28.5', y: '75', width: '7', height: '10', rx: '1.5', fill: '#8a5a2b' }));
-
-      /* звезда */
-      svg.appendChild(svgEl('polygon', {
-        'class': 'ny-star',
-        points: '32,2.5 33.7,6.65 38.18,6.99 34.76,9.9 35.82,14.26 32,11.9 28.18,14.26 29.24,9.9 25.82,6.99 30.3,6.65'
-      }));
-
-      /* шарики */
-      var balls = [
-        [24.5, 40, 2.6, '#ff3b30'],
-        [39.5, 41, 2.4, '#ffcc00'],
-        [33.5, 49, 2.2, '#0a84ff'],
-        [20.5, 60, 2.6, '#0a84ff'],
-        [40.5, 58, 2.4, '#ff9500'],
-        [32, 64, 2.8, '#af52de'],
-        [16.5, 72, 2.4, '#ffcc00'],
-        [47, 71.5, 2.4, '#34c759']
-      ];
-      for (var i = 0; i < balls.length; i++) {
-        svg.appendChild(svgEl('circle', {
-          cx: String(balls[i][0]),
-          cy: String(balls[i][1]),
-          r: String(balls[i][2]),
-          fill: balls[i][3]
-        }));
+      var icon = svgEl('svg', {
+        'class': 'ny-plate-icon', focusable: 'false', viewBox: '0 0 16 16',
+        fill: 'none', stroke: 'currentColor', 'stroke-width': '1', 'stroke-linecap': 'round'
+      });
+      var d = '';
+      for (var i = 0; i < 6; i++) {
+        var a = i * Math.PI / 3 - Math.PI / 2;
+        var ux = Math.cos(a), uy = Math.sin(a);
+        d += 'M8 8L' + (8 + ux * 6.2).toFixed(2) + ' ' + (8 + uy * 6.2).toFixed(2);
+        for (var s = -1; s <= 1; s += 2) {
+          var a2 = a + s * Math.PI / 3;
+          var bx = 8 + ux * 6.2 * 0.62, by = 8 + uy * 6.2 * 0.62;
+          d += 'M' + bx.toFixed(2) + ' ' + by.toFixed(2) + 'L' + (bx + Math.cos(a2) * 1.9).toFixed(2) + ' ' + (by + Math.sin(a2) * 1.9).toFixed(2);
+        }
       }
-
-      wrap.appendChild(svg);
-      return wrap;
-    }
-
-    /* ── 7. Праздничная плашка ─────────────────────────────────────── */
-    function buildBadge() {
-      var b = document.createElement('div');
-      b.className = 'ny-badge';
-      b.setAttribute('aria-hidden', 'true');
-
-      var spark = svgEl('svg', { 'class': 'ny-spark', focusable: 'false', viewBox: '0 0 16 16' });
-      spark.appendChild(svgEl('path', { d: 'M8 0.6 L9.7 6.3 L15.4 8 L9.7 9.7 L8 15.4 L6.3 9.7 L0.6 8 L6.3 6.3 Z' }));
-      b.appendChild(spark);
+      icon.appendChild(svgEl('path', { d: d }));
+      icon.appendChild(svgEl('circle', { cx: '8', cy: '8', r: '0.9' }));
+      el.appendChild(icon);
 
       var span = document.createElement('span');
-      span.textContent = 'С Новым годом!';
-      b.appendChild(span);
-      return b;
+      span.className = 'ny-plate-text';
+      var now = new Date();
+      var year = now.getFullYear();
+      if (now.getMonth() === 11) year += 1;
+      span.textContent = 'С НОВЫМ ГОДОМ · ' + year;
+      el.appendChild(span);
+      return el;
     }
 
-    /* ── Реакция на смену reduced-motion ───────────────────────────── */
+    /* ── 9. Тема и reduced-motion ────────────────────────────────── */
+    function toggleLight(el, on) {
+      if (!el) return;
+      if (on) el.classList.add('ny-light');
+      else el.classList.remove('ny-light');
+    }
+    function refreshTheme() {
+      var nl = isLightTheme();
+      if (nl === light) return;
+      light = nl;
+      toggleLight(garlandEl, light);
+      toggleLight(frostEl, light);
+      toggleLight(plateEl, light);
+      if (snowApi) snowApi.setTheme(light);
+    }
     function applyReduced(val) {
       reduced = !!val;
-      if (garlandEl) {
-        if (reduced) garlandEl.classList.add('ny-static');
-        else garlandEl.classList.remove('ny-static');
+      var arr = [garlandEl, frostEl, plateEl];
+      for (var i = 0; i < arr.length; i++) {
+        if (!arr[i]) continue;
+        if (reduced) arr[i].classList.add('ny-static');
+        else arr[i].classList.remove('ny-static');
       }
-      if (treeEl) {
-        if (reduced) treeEl.classList.add('ny-static');
-        else treeEl.classList.remove('ny-static');
-      }
-      if (snowApi) {
-        if (reduced) snowApi.stop();
-        else snowApi.start();
-      }
-      if (snowCanvas) snowCanvas.style.display = reduced ? 'none' : '';
+      if (snowApi) snowApi.setReduced(reduced);
     }
 
-    try {
-      if (mqReduce) {
-        if (mqReduce.addEventListener) mqReduce.addEventListener('change', function (ev) { applyReduced(ev.matches); });
-        else if (mqReduce.addListener) mqReduce.addListener(function (ev) { applyReduced(ev.matches); });
-      }
-    } catch (e) {}
+    var moTimer = 0;
+    function scheduleTheme() {
+      if (moTimer) return;
+      moTimer = setTimeout(function () {
+        moTimer = 0;
+        try { refreshTheme(); } catch (e) {}
+      }, 120);
+    }
 
-    /* ── 8. Инициализация ──────────────────────────────────────────── */
+    /* ── 10. Инициализация ───────────────────────────────────────── */
     function init() {
       try {
         if (!document.body) return;
-        if (document.querySelector('.ny-snow, .ny-garland, .ny-tree, .ny-badge')) return;
+        if (document.querySelector('.ny-snow, .ny-garland, .ny-frost, .ny-plate')) return;
 
         loadCss();
+        light = isLightTheme();
 
-        initSnow();
+        snowApi = initSnow(light);
 
-        garlandEl = buildGarland();
+        var g = buildGarland(light);
+        garlandEl = g.el;
+        garlandLayout = g.layout;
         document.body.appendChild(garlandEl);
-        if (garlandCtx) garlandCtx.layout();
+        garlandLayout();
 
-        treeEl = buildTree();
-        document.body.appendChild(treeEl);
+        frostEl = buildFrost(light);
+        document.body.appendChild(frostEl);
 
-        document.body.appendChild(buildBadge());
+        plateEl = buildPlate(light);
+        document.body.appendChild(plateEl);
 
         var gTimer = 0;
         window.addEventListener('resize', function () {
           if (gTimer) clearTimeout(gTimer);
           gTimer = setTimeout(function () {
             gTimer = 0;
-            try { if (garlandCtx) garlandCtx.layout(); } catch (e) {}
-          }, 140);
+            try { if (garlandLayout) garlandLayout(); } catch (e) {}
+          }, 150);
         });
+
+        try {
+          if (window.MutationObserver) {
+            var mo = new window.MutationObserver(function () { scheduleTheme(); });
+            var opts = { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] };
+            if (document.documentElement) mo.observe(document.documentElement, opts);
+            if (document.body) mo.observe(document.body, opts);
+          }
+        } catch (e) {}
+
+        try {
+          if (mqReduce) {
+            var onChange = function (ev) { try { applyReduced(ev && ev.matches); } catch (e) {} };
+            if (mqReduce.addEventListener) mqReduce.addEventListener('change', onChange);
+            else if (mqReduce.addListener) mqReduce.addListener(onChange);
+          }
+        } catch (e) {}
       } catch (e) {}
     }
 
@@ -451,6 +838,6 @@
       init();
     }
   } catch (e) {
-    /* Любая ошибка модуля не должна ломать сайт */
+    /* Ошибка модуля не должна ломать сайт */
   }
 })();
