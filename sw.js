@@ -1,10 +1,11 @@
 /* OuRi service worker — офлайн-доступ к сайту и банку вопросов */
-const CACHE = 'ouri-v1.7.0';
+const CACHE = 'ouri-v1.8.0';
 const CORE = [
   './', './index.html', './css/style.css', './js/app.js', './js/i18n.js',
   './manifest.webmanifest', './assets/bank-index.js', './js/reader.js',
   './js/authors-rail.js', './assets/logo.png', './assets/favicon.png', './assets/favicon.ico',
-  './assets/icon-192.png', './assets/icon-512.png', './assets/apple-touch-icon.png'
+  './assets/icon-192.png', './assets/icon-512.png', './assets/apple-touch-icon.png',
+            './new-year.js', './new-year.css'
 ];
 const BANKS = [1,2,3,4,5,6,7,8,9,10,11].map(n => './assets/bank-' + n + '.js');
 /* Хрестоматия: каталог кэшируем сразу (он один на весь раздел), тексты авторов —
